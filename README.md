@@ -1,98 +1,188 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Leakage Intelligence
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Backend NestJS untuk **Automated Operational Hub** berbasis WhatsApp.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+Sistem ini menerima pesan masuk dari webhook WhatsApp, menyimpan semua pesan sebagai audit log, mengekstrak data operasional dari teks atau gambar, lalu menyusun rekap penjualan dan kendala harian.
 
-## Description
+## What It Does
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+- menerima inbound webhook WhatsApp
+- simpan semua pesan ke `raw_whatsapp_messages`
+- parsing laporan penjualan dan kendala operasional
+- simpan hasil ekstraksi ke `daily_reports` dan `operational_issues`
+- tandai hasil low-confidence untuk review
+- kirim rekap harian jam 17:00 lewat outbound WhatsApp adapter
+- proses async via BullMQ + Redis
 
-## Project setup
+## Current Stack
 
-```bash
-$ yarn install
+- NestJS
+- Prisma + PostgreSQL
+- BullMQ + Redis
+- Axios untuk outbound HTTP
+- heuristic extractor dulu di service AI, belum OpenAI live call
+
+## Request Flow
+
+1. `POST /whatsapp/webhook` masuk ke controller.
+2. Payload diverifikasi dan dinormalisasi.
+3. Raw message disimpan ke database.
+4. Message di-enqueue ke worker.
+5. Worker classify message jadi `sales`, `issue`, `mixed`, atau `unknown`.
+6. Hasil ekstraksi disimpan ke tabel domain.
+7. Scheduler jam 17:00 bikin recap dan kirim ke target WhatsApp.
+
+## Main Files
+
+Kalau mau maintain cepat, fokus ke file-file ini:
+
+- App wiring:
+  - `src/app.module.ts`
+  - `src/main.ts`
+- Database:
+  - `prisma/schema.prisma`
+  - `prisma/migrations/20260707_init_automated_operational_hub/migration.sql`
+- Inbound WhatsApp:
+  - `src/whatsapp/whatsapp.controller.ts`
+  - `src/whatsapp/whatsapp-inbound-adapter.service.ts`
+  - `src/whatsapp/dto/generic-whatsapp-webhook.dto.ts`
+- Core processing:
+  - `src/message-ingestion/message-ingestion.service.ts`
+  - `src/queue/queue.service.ts`
+  - `src/ai-processing/ai-processing.service.ts`
+- Domain:
+  - `src/reports/reports.service.ts`
+  - `src/issues/issues.service.ts`
+  - `src/recap/recap.service.ts`
+  - `src/whatsapp-outbound/whatsapp-outbound.service.ts`
+
+## Database Tables
+
+### `raw_whatsapp_messages`
+
+Audit log semua pesan masuk.
+
+### `daily_reports`
+
+Satu row per pesan yang mengandung data penjualan.
+
+### `operational_issues`
+
+Satu row per kendala operasional yang berhasil diekstrak.
+
+## Status and Audit Fields
+
+### Review status
+
+- `APPROVED`
+- `PENDING_REVIEW`
+- `CANCELED`
+
+### Issue status
+
+`operational_issues.status` disimpan sebagai string supaya fleksibel dan tidak ngunci lifecycle terlalu cepat.
+
+### Audit fields
+
+Tabel utama sudah punya field ini:
+
+- `created_at`
+- `created_by`
+- `updated_at`
+- `updated_by`
+- `deleted_at`
+- `deleted_by`
+
+## Environment Variables
+
+Copy dari `.env.example` lalu isi sesuai environment:
+
+```env
+DATABASE_URL="postgresql://postgres:postgres@localhost:5432/db_leakage_intelligence?schema=public&sslmode=disable"
+REDIS_URL="redis://localhost:6379"
+BUSINESS_TIMEZONE="Asia/Jakarta"
+OPENAI_API_KEY=""
+OPENAI_MODEL="gpt-4.1-mini"
+WHATSAPP_WEBHOOK_TOKEN=""
+WHATSAPP_OUTBOUND_URL=""
+WHATSAPP_OUTBOUND_TOKEN=""
+WHATSAPP_RECAP_TARGET=""
 ```
 
-## Compile and run the project
+Catatan:
+- `REDIS_URL` kosong: queue worker tidak aktif, ingestion fallback ke inline processing.
+- `WHATSAPP_OUTBOUND_URL` atau `WHATSAPP_RECAP_TARGET` kosong: recap tidak dikirim, hanya di-log.
+- `OPENAI_API_KEY` belum dipakai live saat ini karena extractor masih heuristic.
+
+## Setup
 
 ```bash
-# development
-$ yarn run start
-
-# watch mode
-$ yarn run start:dev
-
-# production mode
-$ yarn run start:prod
+yarn install
+yarn prisma generate
 ```
 
-## Run tests
+Kalau database masih kosong, jalankan migration sesuai environment PostgreSQL lo.
+
+## Run
 
 ```bash
-# unit tests
-$ yarn run test
-
-# e2e tests
-$ yarn run test:e2e
-
-# test coverage
-$ yarn run test:cov
+yarn start:dev
 ```
 
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Default port:
 
 ```bash
-$ yarn install -g @nestjs/mau
-$ mau deploy
+3000
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Webhook endpoint:
 
-## Resources
+```bash
+POST /whatsapp/webhook
+```
 
-Check out a few resources that may come in handy when working with NestJS:
+Contoh payload generik:
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+```json
+{
+  "messageId": "wamid-123",
+  "senderName": "Budi",
+  "senderPhone": "6281234567890",
+  "text": "Pemasukan hari ini: QRIS 100rb, cash 50rb",
+  "imageUrl": "https://example.com/image.jpg",
+  "receivedAt": "2026-07-07T10:00:00.000Z"
+}
+```
 
-## Support
+Kalau `WHATSAPP_WEBHOOK_TOKEN` diisi, request harus kirim header:
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+```http
+x-webhook-token: <token>
+```
 
-## Stay in touch
+## Testing
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+```bash
+yarn test
+yarn build
+```
 
-## License
+Untuk e2e di environment Windows tertentu, kalau `yarn test:e2e` kena `spawn EPERM`, pakai:
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+```bash
+node node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand
+```
+
+## Current Limitations
+
+- extractor AI masih heuristic, belum call OpenAI beneran
+- belum ada provider-specific webhook adapter untuk Meta/Twilio
+- belum ada dashboard review untuk `PENDING_REVIEW`
+- belum ada auth untuk panel internal karena backend masih fokus ke ingestion pipeline
+
+## Next Logical Steps
+
+- ganti extractor heuristic dengan OpenAI multimodal
+- tambahkan provider adapter WhatsApp yang real
+- tambahkan endpoint review/update status issue dan report
+- tambahkan soft-delete/update flows yang mengisi `updated_*` dan `deleted_*`
