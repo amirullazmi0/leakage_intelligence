@@ -1,0 +1,95 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum IssueType {
+  GAS
+  BAHAN
+  QRIS
+  LAINNYA
+}
+
+enum ReviewStatus {
+  APPROVED
+  PENDING_REVIEW
+  CANCELED
+}
+
+model RawWhatsAppMessage {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  messageId         String             @unique @map("message_id")
+  senderName        String?            @map("sender_name")
+  senderPhone       String             @map("sender_phone")
+  messageText       String?            @map("message_text")
+  imageUrl          String?            @map("image_url")
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy         String?            @map("created_by")
+  updatedAt         DateTime?          @map("updated_at") @db.Timestamptz(6)
+  updatedBy         String?            @map("updated_by")
+  deletedAt         DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  deletedBy         String?            @map("deleted_by")
+  dailyReports      DailyReport[]
+  operationalIssues OperationalIssue[]
+
+  @@index([senderPhone])
+  @@index([deletedAt])
+  @@map("raw_whatsapp_messages")
+}
+
+model DailyReport {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reportDate        DateTime           @default(now()) @map("report_date") @db.Date
+  qrisAmount        Decimal            @default(0) @map("qris_amount") @db.Decimal(15, 2)
+  cashAmount        Decimal            @default(0) @map("cash_amount") @db.Decimal(15, 2)
+  totalRevenue      Decimal            @default(0) @map("total_revenue") @db.Decimal(15, 2)
+  aiConfidenceScore Float?             @map("ai_confidence_score")
+  reviewStatus      ReviewStatus       @default(APPROVED) @map("review_status")
+  rawMessageId      String             @map("raw_message_id") @db.Uuid
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy         String?            @map("created_by")
+  updatedAt         DateTime?          @map("updated_at") @db.Timestamptz(6)
+  updatedBy         String?            @map("updated_by")
+  deletedAt         DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  deletedBy         String?            @map("deleted_by")
+  rawMessage        RawWhatsAppMessage @relation(fields: [rawMessageId], references: [id], onDelete: Restrict)
+
+  @@index([reportDate])
+  @@index([reviewStatus])
+  @@index([rawMessageId])
+  @@index([deletedAt])
+  @@map("daily_reports")
+}
+
+model OperationalIssue {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  issueType         IssueType          @default(LAINNYA) @map("issue_type")
+  description       String?
+  status            String             @default("OPEN") @db.VarChar(50)
+  reviewStatus      ReviewStatus       @default(APPROVED) @map("review_status")
+  imageProofUrl     String?            @map("image_proof_url")
+  reportedBy        String?            @map("reported_by")
+  rawMessageId      String             @map("raw_message_id") @db.Uuid
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy         String?            @map("created_by")
+  updatedAt         DateTime?          @map("updated_at") @db.Timestamptz(6)
+  updatedBy         String?            @map("updated_by")
+  deletedAt         DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  deletedBy         String?            @map("deleted_by")
+  rawMessage        RawWhatsAppMessage @relation(fields: [rawMessageId], references: [id], onDelete: Restrict)
+
+  @@index([status])
+  @@index([reviewStatus])
+  @@index([rawMessageId])
+  @@index([deletedAt])
+  @@map("operational_issues")
+}
